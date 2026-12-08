@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PAAPI – Điều khiển tưới từ xa</title>
+  <link rel="stylesheet" href="style.css">
+  <!-- mqtt.js (MQTT qua WebSocket) – bản cố định phiên bản -->
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+  <script src="paapi.js"></script>
+</head>
+<body>
+<div class="app viz-root">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">💧</span>
+      <div>
+        <h1>PAAPI Remote</h1>
+        <p class="muted small" id="deviceLabel">—</p>
+      </div>
+    </div>
+    <div class="pills">
+      <span class="pill" id="pillBroker"><i class="dot"></i><span>Broker</span></span>
+      <span class="pill" id="pillDevice"><i class="dot"></i><span>Thiết bị</span></span>
+      <span class="pill demo hidden" id="pillDemo">DEMO – dữ liệu mô phỏng</span>
+      <button class="btn ghost" id="btnSettings" title="Cài đặt">⚙ Cài đặt</button>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- Trạng thái cây -->
+    <section class="card status-card" id="statusCard" data-level="offline">
+      <div class="status-head">
+        <span class="status-icon" id="statusIcon" aria-hidden="true">◌</span>
+        <div>
+          <p class="eyebrow" id="plantLabel">—</p>
+          <h2 id="statusTitle">Đang khởi động…</h2>
+          <p id="statusDetail" class="status-detail"></p>
+        </div>
+      </div>
+      <div class="gauge" aria-label="Thang độ ẩm theo hồ sơ cây">
+        <div class="gauge-track" id="gaugeTrack"></div>
+        <div class="gauge-marker" id="gaugeMarker"><span id="gaugeValue">—</span></div>
+        <div class="gauge-scale" id="gaugeScale"></div>
+      </div>
+      <div class="empty-actions hidden" id="emptyActions">
+        <button class="btn" id="btnStartDemo">▶ Chạy demo (không cần ESP32)</button>
+        <button class="btn ghost" id="btnOpenSettings2">Cấu hình broker</button>
+      </div>
+    </section>
+
+    <!-- Chỉ số -->
+    <section class="tiles">
+      <div class="tile"><p class="tile-label">Độ ẩm đất</p><p class="tile-value" id="tMoisture">—</p><p class="tile-sub" id="tMoistureSub">ngưỡng — · mục tiêu —</p></div>
+      <div class="tile"><p class="tile-label">ADC đất (thô)</p><p class="tile-value" id="tSoilRaw">—</p><p class="tile-sub" id="tSoilRawSub">khô — / ướt —</p></div>
+      <div class="tile"><p class="tile-label">Tốc độ khô</p><p class="tile-value" id="tRate">—</p><p class="tile-sub" id="tRateSub">dự báo 1 giờ: —</p></div>
+      <div class="tile"><p class="tile-label">Ánh sáng</p><p class="tile-value" id="tLight">—</p><p class="tile-sub" id="tLightSub">ADC —</p></div>
+      <div class="tile" id="tilePump"><p class="tile-label">Bơm</p><p class="tile-value" id="tPump">—</p><p class="tile-sub" id="tPumpSub">—</p></div>
+      <div class="tile"><p class="tile-label">Kết nối</p><p class="tile-value" id="tAge">—</p><p class="tile-sub" id="tAgeSub">Wi-Fi —</p></div>
+    </section>
+
+    <!-- Biểu đồ -->
+    <section class="card chart-card">
+      <div class="card-head">
+        <h3>Độ ẩm đất theo thời gian</h3>
+        <div class="seg" role="group" aria-label="Khoảng thời gian">
+          <button data-win="900000">15 phút</button>
+          <button data-win="3600000" class="on">1 giờ</button>
+          <button data-win="21600000">6 giờ</button>
+          <button id="btnTable" class="ghost-seg">Bảng</button>
+        </div>
+      </div>
+      <div class="chart-wrap" id="chartWrap">
+        <canvas id="chart"></canvas>
+        <div class="tooltip hidden" id="tooltip"></div>
+      </div>
+      <p class="muted small legend-note">Đường xanh: độ ẩm đã lọc (EMA). Vạch nền xám: lúc bơm chạy. Đường ngang: ngưỡng của hồ sơ cây (giả định thử nghiệm).</p>
+      <div class="table-wrap hidden" id="tableWrap">
+        <table>
+          <thead><tr><th>Thời điểm</th><th>ADC đất</th><th>Độ ẩm %</th><th>ADC sáng</th><th>Bơm</th></tr></thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Điều khiển -->
+    <section class="card control-card">
+      <h3>Điều khiển</h3>
+      <div class="field">
+        <label for="pumpDur">Thời gian bơm: <b id="pumpDurLabel">—</b></label>
+        <input type="range" id="pumpDur" min="500" max="5000" step="250" value="2000">
+        <p class="muted small" id="pumpHint">—</p>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="btnPump">💧 Tưới ngay</button>
+        <button class="btn danger" id="btnStop">■ Dừng bơm</button>
+        <button class="btn ghost" id="btnPing">Ping</button>
+      </div>
+      <hr>
+      <div class="row2">
+        <div class="field">
+          <label for="selPlant">Loài cây</label>
+          <select id="selPlant"></select>
+        </div>
+        <div class="field">
+          <label for="selStage">Giai đoạn</label>
+          <select id="selStage"></select>
+        </div>
+      </div>
+      <dl class="profile" id="profileInfo"></dl>
+      <p class="muted small">Ngưỡng cây là giả định thử nghiệm, không phải chuẩn nông học.</p>
+    </section>
+
+    <!-- Nhật ký -->
+    <section class="card log-card">
+      <div class="card-head">
+        <h3>Thông báo</h3>
+        <div class="row tight">
+          <button class="btn ghost small" id="btnNotify">🔔 Bật thông báo trình duyệt</button>
+          <button class="btn ghost small" id="btnClearLog">Xoá</button>
+        </div>
+      </div>
+      <ul class="log" id="log"></ul>
+    </section>
+  </main>
+</div>
+
+<!-- Cài đặt -->
+<dialog id="dlgSettings">
+  <form method="dialog" id="formSettings">
+    <h3>Cài đặt</h3>
+    <fieldset>
+      <legend>MQTT</legend>
+      <label>Broker WebSocket URL <input name="brokerUrl" placeholder="wss://broker.emqx.io:8084/mqtt" required></label>
+      <div class="row2">
+        <label>Username <input name="username" autocomplete="off"></label>
+        <label>Password <input name="password" type="password" autocomplete="off"></label>
+      </div>
+      <label>Device ID <input name="deviceId" pattern="[A-Za-z0-9_\-]+" required></label>
+      <p class="muted small">Topic: <code id="topicPreview">paapi/…/#</code></p>
+      <label class="check"><input type="checkbox" name="demo"> Chế độ demo (mô phỏng thiết bị, không kết nối broker)</label>
+    </fieldset>
+    <fieldset>
+      <legend>Hiệu chuẩn cảm biến đất</legend>
+      <div class="row2">
+        <label>ADC khi đất khô <input name="dryRaw" type="number" min="0" max="4095" required></label>
+        <label>ADC khi ngâm nước <input name="wetRaw" type="number" min="0" max="4095" required></label>
+      </div>
+      <div class="row">
+        <button type="button" class="btn ghost small" id="btnCalDry">Lấy ADC hiện tại làm “khô”</button>
+        <button type="button" class="btn ghost small" id="btnCalWet">Lấy ADC hiện tại làm “ướt”</button>
+      </div>
+      <div class="row2">
+        <label>ADC hợp lệ thấp nhất <input name="rawMin" type="number" min="0" max="4095"></label>
+        <label>ADC hợp lệ cao nhất <input name="rawMax" type="number" min="0" max="4095"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="lightInvert"> Cảm biến sáng: ADC tăng khi tối (module quang trở)</label>
+      <label>Mất tín hiệu sau (giây) <input name="staleSec" type="number" min="3" max="600"></label>
+    </fieldset>
+    <div class="row end">
+      <button type="button" class="btn ghost" id="btnClearHistory">Xoá lịch sử</button>
+      <button value="cancel" class="btn ghost" formnovalidate>Huỷ</button>
+      <button value="save" class="btn primary">Lưu &amp; kết nối lại</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast hidden" id="toast"></div>
+<script src="simulator.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

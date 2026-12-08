@@ -81,6 +81,7 @@ docs/
 cd firmware && make test                    # test lõi trên máy tính
 cd firmware && pio run                      # build firmware
 cd firmware && pio run -t upload && pio device monitor
+cd web && node --test                       # test logic web (web/paapi.js phải khớp lõi C)
 ```
 
 Trên máy Windows này không có `gcc`/`make` trong PATH; chạy test qua WSL Ubuntu:
